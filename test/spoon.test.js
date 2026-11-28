@@ -31,8 +31,8 @@ function setup(t) {
 /** Finishes the latest appearance read; `defaults` exits 1 in light mode. */
 function appearance(env, dark) {
   const read = env.reads().at(-1);
-  if (dark) read.exit(0, "Dark\n");
-  else read.exit(1);
+  if (dark) read.finish({ stdout: "Dark\n" });
+  else read.finish({ exitCode: 1 });
 }
 
 const RESUME = [
@@ -186,8 +186,8 @@ test("a late or post-stop appearance read is ignored", (t) => {
   env.spoon.onThemeChange((value) => calls.push(value)).start();
   theme(env.ctl);
   const [older, newer] = env.reads();
-  newer.exit(1);
-  older.exit(0, "Dark\n");
+  newer.finish({ exitCode: 1 });
+  older.finish({ stdout: "Dark\n" });
   theme(env.ctl);
   env.spoon.stop();
   appearance(env, true);
@@ -198,7 +198,7 @@ test("an appearance read that cannot run runs no hook", (t) => {
   const env = setup(t);
   const calls = [];
   env.spoon.onThemeChange((value) => calls.push(value)).start();
-  env.reads()[0].exit(-1, "", "launchFailed");
+  env.reads()[0].finish({ exitCode: -1, reason: "launchFailed" });
   assert.deepEqual(calls, []);
   assert.ok(env.logs.some((line) => line.includes("appearance")));
 });
@@ -338,7 +338,7 @@ test("a newer Wi-Fi run terminates the one still running", (t) => {
   const [first, second] = env.commands();
   assert.deepEqual([first.terminated, second.terminated], [true, false]);
   // The older run exiting must not make the newer one untracked.
-  first.exit(15, "", "uncaughtSignal");
+  first.finish({ exitCode: 15, reason: "uncaughtSignal" });
   ssid(env.ctl, "Cafe");
   assert.equal(second.terminated, true);
 });
@@ -360,7 +360,7 @@ test("a command running past taskTimeout is terminated", async (t) => {
   env.spoon.whenResume(["/bin/slow"]).whenSuspend(["/bin/quick"]).start();
   sleep(env.ctl);
   const [slow, quick] = env.commands();
-  quick.exit(0);
+  quick.finish();
   await env.ctl.advance(10);
   assert.deepEqual([slow.terminated, quick.terminated], [true, false]);
 });
@@ -368,7 +368,7 @@ test("a command running past taskTimeout is terminated", async (t) => {
 test("a failed command is logged with its output", (t) => {
   const env = setup(t);
   env.spoon.whenResume(["/bin/fail"]).start();
-  env.commands()[0].exit(1, "it broke\n");
+  env.commands()[0].finish({ exitCode: 1, stdout: "it broke\n" });
   assert.ok(
     env.logs.some((l) => l.includes("/bin/fail") && l.includes("it broke")),
   );
@@ -431,7 +431,7 @@ test("stop() terminates the whenStop shell once instead of running commands", (t
 test("a whenStop shell that dies early is reported", (t) => {
   const env = setup(t);
   env.spoon.whenStop(["/bin/s"]).start();
-  env.guards()[0].exit(9, "", "uncaughtSignal");
+  env.guards()[0].finish({ exitCode: 9, reason: "uncaughtSignal" });
   assert.ok(env.logs.some((line) => line.includes("whenStop")));
 });
 
