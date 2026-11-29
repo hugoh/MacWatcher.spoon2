@@ -1,8 +1,8 @@
 // @ts-check
 const { name } = require("./spoon.json");
+const { createLog } = require("./lib/vendor/hs2-kit.js");
 
-const info = console.info.bind(console, `[${name}]`);
-const warn = console.warn.bind(console, `[${name}]`);
+const { info, warn } = createLog(name);
 
 // Lock and screensaver events come from hs.distributednotifications, not
 // hs.power: hs.power observes them with a block-based observer, which macOS
