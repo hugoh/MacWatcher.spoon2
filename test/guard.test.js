@@ -83,7 +83,7 @@ const alive = (pid) => {
   }
 };
 
-test("the shell runs the commands and exits when Hammerspoon dies without a TERM", async (t) => {
+test("the shell exits without running the commands when Hammerspoon dies without a TERM", async (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "macwatcher-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const log = path.join(home, "log");
@@ -119,5 +119,5 @@ test("the shell runs the commands and exits when Hammerspoon dies without a TERM
   parent.kill("SIGKILL");
   for (let i = 0; i < 100 && alive(guard); i++) await delay(50);
   assert.equal(alive(guard), false, "exits once its parent is gone");
-  assert.equal(fs.readFileSync(log, "utf8"), "orphan\n");
+  assert.equal(fs.existsSync(log), false, "the commands do not run");
 });
