@@ -330,6 +330,56 @@ test("only the latest pending Wi-Fi or theme run happens", async (t) => {
   ]);
 });
 
+test("Wi-Fi hooks that share an executable all run, delayed", async (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon
+    .onWifiChange(["/bin/n", "a"], 5)
+    .onWifiChange(["/bin/n", "b"], 5)
+    .start();
+  await env.ctl.advance(5);
+  assert.deepEqual(env.ran(), [
+    ["/bin/n", "a", "Home"],
+    ["/bin/n", "b", "Home"],
+  ]);
+});
+
+test("Wi-Fi hooks that share an executable do not terminate each other", (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon.onWifiChange(["/bin/n", "a"]).onWifiChange(["/bin/n", "b"]).start();
+  assert.deepEqual(
+    env.commands().map((r) => r.terminated),
+    [false, false],
+  );
+});
+
+test("theme hooks that share an executable all run", async (t) => {
+  const env = setup(t);
+  env.spoon
+    .onThemeChange(["/bin/n", "a"], 5)
+    .onThemeChange(["/bin/n", "b"])
+    .start();
+  appearance(env, true);
+  await env.ctl.advance(5);
+  assert.deepEqual(env.ran().sort(), [
+    ["/bin/n", "a", "dark"],
+    ["/bin/n", "b", "dark"],
+  ]);
+});
+
+test("a repeat supersedes only its own hook, not one sharing its executable", (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon.onWifiChange(["/bin/n", "a"]).onWifiChange(["/bin/n", "b"]).start();
+  ssid(env.ctl, "Office");
+  const [a1, b1, a2, b2] = env.commands();
+  assert.deepEqual(
+    [a1, b1, a2, b2].map((r) => r.terminated),
+    [true, true, false, false],
+  );
+});
+
 test("a newer Wi-Fi run terminates the one still running", (t) => {
   const env = setup(t);
   env.ctl.ssid = "Home";

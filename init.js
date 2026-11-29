@@ -43,7 +43,7 @@ const MAX_OUTPUT = 2000;
 
 /** @typedef {string[] | HookFunction} Command an executable's path and its arguments, or a function */
 /** @typedef {"resume" | "suspend" | "wifi" | "theme" | "stop"} HookType */
-/** @typedef {{ cmd: string | HookFunction, args: string[], delay: number }} Hook */
+/** @typedef {{ id: number, cmd: string | HookFunction, args: string[], delay: number }} Hook */
 
 /** @type {Record<HookType, Hook[]>} */
 const hooks = { resume: [], suspend: [], wifi: [], theme: [], stop: [] };
@@ -59,11 +59,8 @@ const pending = new Map();
  * @type {Map<string, HSTask>}
  */
 const latest = new Map();
-/**
- * gives each command a stable number
- * @type {Array<string | HookFunction>}
- */
-const commandIDs = [];
+// Numbers the hooks, so that runs are told apart by hook and not by command.
+let hookCount = 0;
 /** @type {Subscription[]} */
 let unsubscribers = [];
 /**
@@ -88,10 +85,10 @@ const quote = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
  */
 function register(type, command, delay = 0) {
   if (typeof command === "function") {
-    hooks[type].push({ cmd: command, args: [], delay });
+    hooks[type].push({ id: hookCount++, cmd: command, args: [], delay });
   } else if (command?.[0]) {
     const [cmd, ...args] = command;
-    hooks[type].push({ cmd, args, delay });
+    hooks[type].push({ id: hookCount++, cmd, args, delay });
   } else {
     throw new Error(`${name}: a ${type} hook needs a command`);
   }
@@ -159,10 +156,9 @@ function execute(cmd, args, supersedeKey) {
  * @param {string[]} extraArgs
  * @param {boolean} immediate
  */
-function schedule(type, { cmd, args, delay }, extraArgs, immediate) {
+function schedule(type, { id, cmd, args, delay }, extraArgs, immediate) {
   const allArgs = [...args, ...extraArgs];
-  if (!commandIDs.includes(cmd)) commandIDs.push(cmd);
-  const command = `${type}:${commandIDs.indexOf(cmd)}`;
+  const command = `${type}:${id}`;
   const latestWins = LATEST_WINS.has(type);
   const key = latestWins ? command : `${command}:${JSON.stringify(allArgs)}`;
   const supersedeKey = latestWins ? key : null;
