@@ -393,6 +393,27 @@ test("a newer Wi-Fi run terminates the one still running", (t) => {
   assert.equal(second.terminated, true);
 });
 
+test("a run ended because a newer one replaced it is not reported as a failure", (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon.onWifiChange(["/bin/w"]).start();
+  ssid(env.ctl, "Office");
+  const [first] = env.commands();
+  first.finish({ exitCode: 15, reason: "uncaughtSignal" });
+  assert.deepEqual(
+    env.logs.filter((line) => /failed/.test(line)),
+    [],
+  );
+});
+
+test("a run that fails by itself is still reported", (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon.onWifiChange(["/bin/w"]).start();
+  env.commands()[0].finish({ exitCode: 2 });
+  assert.equal(env.logs.filter((line) => /failed/.test(line)).length, 1);
+});
+
 test("overlapping runs of other hooks are left to finish", (t) => {
   const env = setup(t);
   env.spoon.cooldown = 0;

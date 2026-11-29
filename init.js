@@ -59,6 +59,11 @@ const pending = new Map();
  * @type {Map<string, HSTask>}
  */
 const latest = new Map();
+/**
+ * tasks terminated because a newer run replaced them
+ * @type {WeakSet<HSTask>}
+ */
+const replaced = new WeakSet();
 // Numbers the hooks, so that runs are told apart by hook and not by command.
 let hookCount = 0;
 /** @type {Subscription[]} */
@@ -113,7 +118,7 @@ function runTask(path, args, supersedeKey) {
       watchdog?.stop();
       if (supersedeKey && latest.get(supersedeKey) === task)
         latest.delete(supersedeKey);
-      if (exitCode !== 0 || reason !== "exit")
+      if ((exitCode !== 0 || reason !== "exit") && !replaced.has(task))
         warn(`${command} failed: ${reason} ${exitCode}\n${output}`);
     },
     null,
@@ -129,7 +134,10 @@ function runTask(path, args, supersedeKey) {
   });
   if (supersedeKey) {
     const previous = latest.get(supersedeKey);
-    if (previous?.isRunning) previous.terminate();
+    if (previous?.isRunning) {
+      replaced.add(previous);
+      previous.terminate();
+    }
     latest.set(supersedeKey, task);
   }
   task.start();
@@ -290,6 +298,8 @@ function subscribe() {
 
 // HS2 has no shutdown callback, but reloading or quitting sends running tasks
 // SIGTERM (and SIGKILL 5 s later). This shell waits for it to run the commands.
+// If Hammerspoon dies without that, as when it crashes or is killed, the shell
+// would outlive it for good, so it also watches its parent and runs them then.
 // The task's pipes may be gone by then, hence the redirection.
 function startGuard() {
   const commands = hooks.stop.flatMap(({ cmd, args }) => {
@@ -301,6 +311,8 @@ function startGuard() {
   if (!commands.length) return;
   const script = [
     "exec </dev/null >/dev/null 2>&1",
+    // Read once: a shell's $PPID may follow the process to launchd.
+    'parent="$PPID"',
     "cleanup() {",
     // Not '': the commands would inherit an ignored TERM.
     "trap : TERM",
@@ -309,7 +321,8 @@ function startGuard() {
     "exit 0",
     "}",
     "trap cleanup TERM",
-    'while :; do sleep 86400 & wait "$!"; done',
+    `while kill -0 "$parent" 2>/dev/null; do sleep ${MacWatcher.guardPoll} & wait "$!"; done`,
+    "cleanup",
   ].join("\n");
   const task = hs.task.create(
     "/bin/sh",
@@ -338,6 +351,8 @@ const MacWatcher = {
   cooldown: 30,
   /** Seconds a command may run before it is terminated. */
   taskTimeout: 30,
+  /** Seconds between the `whenStop` shell's checks that Hammerspoon still runs, read by `start()`. */
+  guardPoll: 5,
 
   /**
    * Runs a command after the system wakes or unlocks.
