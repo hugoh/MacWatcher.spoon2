@@ -330,6 +330,56 @@ test("only the latest pending Wi-Fi or theme run happens", async (t) => {
   ]);
 });
 
+test("Wi-Fi hooks that share an executable all run, delayed", async (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon
+    .onWifiChange(["/bin/n", "a"], 5)
+    .onWifiChange(["/bin/n", "b"], 5)
+    .start();
+  await env.ctl.advance(5);
+  assert.deepEqual(env.ran(), [
+    ["/bin/n", "a", "Home"],
+    ["/bin/n", "b", "Home"],
+  ]);
+});
+
+test("Wi-Fi hooks that share an executable do not terminate each other", (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon.onWifiChange(["/bin/n", "a"]).onWifiChange(["/bin/n", "b"]).start();
+  assert.deepEqual(
+    env.commands().map((r) => r.terminated),
+    [false, false],
+  );
+});
+
+test("theme hooks that share an executable all run", async (t) => {
+  const env = setup(t);
+  env.spoon
+    .onThemeChange(["/bin/n", "a"], 5)
+    .onThemeChange(["/bin/n", "b"])
+    .start();
+  appearance(env, true);
+  await env.ctl.advance(5);
+  assert.deepEqual(env.ran().sort(), [
+    ["/bin/n", "a", "dark"],
+    ["/bin/n", "b", "dark"],
+  ]);
+});
+
+test("a repeat supersedes only its own hook, not one sharing its executable", (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon.onWifiChange(["/bin/n", "a"]).onWifiChange(["/bin/n", "b"]).start();
+  ssid(env.ctl, "Office");
+  const [a1, b1, a2, b2] = env.commands();
+  assert.deepEqual(
+    [a1, b1, a2, b2].map((r) => r.terminated),
+    [true, true, false, false],
+  );
+});
+
 test("a newer Wi-Fi run terminates the one still running", (t) => {
   const env = setup(t);
   env.ctl.ssid = "Home";
@@ -341,6 +391,27 @@ test("a newer Wi-Fi run terminates the one still running", (t) => {
   first.finish({ exitCode: 15, reason: "uncaughtSignal" });
   ssid(env.ctl, "Cafe");
   assert.equal(second.terminated, true);
+});
+
+test("a run ended because a newer one replaced it is not reported as a failure", (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon.onWifiChange(["/bin/w"]).start();
+  ssid(env.ctl, "Office");
+  const [first] = env.commands();
+  first.finish({ exitCode: 15, reason: "uncaughtSignal" });
+  assert.deepEqual(
+    env.logs.filter((line) => /failed/.test(line)),
+    [],
+  );
+});
+
+test("a run that fails by itself is still reported", (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon.onWifiChange(["/bin/w"]).start();
+  env.commands()[0].finish({ exitCode: 2 });
+  assert.equal(env.logs.filter((line) => /failed/.test(line)).length, 1);
 });
 
 test("overlapping runs of other hooks are left to finish", (t) => {
@@ -434,6 +505,27 @@ test("a whenStop shell that dies early is reported", (t) => {
   env.guards()[0].finish({ exitCode: 9, reason: "uncaughtSignal" });
   assert.ok(env.logs.some((line) => line.includes("whenStop")));
 });
+
+test("the whenStop shell checks on Hammerspoon every 30 s by default", (t) => {
+  const env = setup(t);
+  assert.equal(env.spoon.guardPoll, 30);
+  env.spoon.whenStop(["/bin/s"]).start();
+  const [guard] = env.guards();
+  assert.match(guard.args[1], /sleep 30 &/);
+});
+
+for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, "5; touch x"]) {
+  test(`guardPoll ${JSON.stringify(String(bad))} is rejected before anything starts`, (t) => {
+    const env = setup(t);
+    env.spoon.guardPoll = bad;
+    env.spoon.whenStop(["/bin/s"]);
+    assert.throws(() => env.spoon.start(), /guardPoll/);
+    assert.equal(env.guards().length, 0);
+    env.spoon.guardPoll = 30;
+    env.spoon.start();
+    assert.equal(env.guards().length, 1);
+  });
+}
 
 test("a command registered with whenStop after start() is reported", (t) => {
   const env = setup(t);

@@ -73,3 +73,51 @@ test("a second TERM during cleanup does not run the commands again", async (t) =
   );
   assert.equal(out, "[once]\n");
 });
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("the shell runs the commands and exits when Hammerspoon dies without a TERM", async (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "macwatcher-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const log = path.join(home, "log");
+  const hook = path.join(home, "hook");
+  fs.writeFileSync(hook, `#!/bin/sh\necho "$1" >>'${log}'\n`, { mode: 0o755 });
+  const { hs, ctl } = createHs();
+  ctl.home = home;
+  const spoon = loadSpoon(path.join(__dirname, ".."), hs);
+  t.mock.method(console, "info", () => {});
+  spoon.guardPoll = 0.1;
+  spoon.whenStop(["~/hook", "orphan"]).start();
+  const [{ launchPath, args }] = ctl.tasks;
+
+  // Stands in for Hammerspoon: the guard's parent, which is then killed.
+  const parent = spawn(
+    "/bin/sh",
+    ["-c", '"$@" & echo $!; wait', "sh", launchPath, ...args],
+    {
+      env: { HOME: home, SHELL: "/bin/sh", PATH: "/usr/bin:/bin" },
+      stdio: ["ignore", "pipe", "ignore"],
+    },
+  );
+  const [chunk] = await once(parent.stdout, "data");
+  const guard = Number(String(chunk).trim());
+  t.after(() => {
+    parent.kill("SIGKILL");
+    if (alive(guard)) process.kill(guard, "SIGKILL");
+  });
+  await delay(300);
+  assert.equal(alive(guard), true, "waits while its parent lives");
+  assert.equal(fs.existsSync(log), false);
+
+  parent.kill("SIGKILL");
+  for (let i = 0; i < 100 && alive(guard); i++) await delay(50);
+  assert.equal(alive(guard), false, "exits once its parent is gone");
+  assert.equal(fs.readFileSync(log, "utf8"), "orphan\n");
+});

@@ -1,8 +1,8 @@
 // @ts-check
 const { name } = require("./spoon.json");
+const { createLog } = require("./lib/vendor/hs2-kit.js");
 
-const info = console.info.bind(console, `[${name}]`);
-const warn = console.warn.bind(console, `[${name}]`);
+const { info, warn } = createLog(name);
 
 // Lock and screensaver events come from hs.distributednotifications, not
 // hs.power: hs.power observes them with a block-based observer, which macOS
@@ -43,7 +43,7 @@ const MAX_OUTPUT = 2000;
 
 /** @typedef {string[] | HookFunction} Command an executable's path and its arguments, or a function */
 /** @typedef {"resume" | "suspend" | "wifi" | "theme" | "stop"} HookType */
-/** @typedef {{ cmd: string | HookFunction, args: string[], delay: number }} Hook */
+/** @typedef {{ id: number, cmd: string | HookFunction, args: string[], delay: number }} Hook */
 
 /** @type {Record<HookType, Hook[]>} */
 const hooks = { resume: [], suspend: [], wifi: [], theme: [], stop: [] };
@@ -60,10 +60,12 @@ const pending = new Map();
  */
 const latest = new Map();
 /**
- * gives each command a stable number
- * @type {Array<string | HookFunction>}
+ * tasks terminated because a newer run replaced them
+ * @type {WeakSet<HSTask>}
  */
-const commandIDs = [];
+const replaced = new WeakSet();
+// Numbers the hooks, so that runs are told apart by hook and not by command.
+let hookCount = 0;
 /** @type {Subscription[]} */
 let unsubscribers = [];
 /**
@@ -88,10 +90,10 @@ const quote = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
  */
 function register(type, command, delay = 0) {
   if (typeof command === "function") {
-    hooks[type].push({ cmd: command, args: [], delay });
+    hooks[type].push({ id: hookCount++, cmd: command, args: [], delay });
   } else if (command?.[0]) {
     const [cmd, ...args] = command;
-    hooks[type].push({ cmd, args, delay });
+    hooks[type].push({ id: hookCount++, cmd, args, delay });
   } else {
     throw new Error(`${name}: a ${type} hook needs a command`);
   }
@@ -116,7 +118,7 @@ function runTask(path, args, supersedeKey) {
       watchdog?.stop();
       if (supersedeKey && latest.get(supersedeKey) === task)
         latest.delete(supersedeKey);
-      if (exitCode !== 0 || reason !== "exit")
+      if ((exitCode !== 0 || reason !== "exit") && !replaced.has(task))
         warn(`${command} failed: ${reason} ${exitCode}\n${output}`);
     },
     null,
@@ -132,7 +134,10 @@ function runTask(path, args, supersedeKey) {
   });
   if (supersedeKey) {
     const previous = latest.get(supersedeKey);
-    if (previous?.isRunning) previous.terminate();
+    if (previous?.isRunning) {
+      replaced.add(previous);
+      previous.terminate();
+    }
     latest.set(supersedeKey, task);
   }
   task.start();
@@ -159,10 +164,9 @@ function execute(cmd, args, supersedeKey) {
  * @param {string[]} extraArgs
  * @param {boolean} immediate
  */
-function schedule(type, { cmd, args, delay }, extraArgs, immediate) {
+function schedule(type, { id, cmd, args, delay }, extraArgs, immediate) {
   const allArgs = [...args, ...extraArgs];
-  if (!commandIDs.includes(cmd)) commandIDs.push(cmd);
-  const command = `${type}:${commandIDs.indexOf(cmd)}`;
+  const command = `${type}:${id}`;
   const latestWins = LATEST_WINS.has(type);
   const key = latestWins ? command : `${command}:${JSON.stringify(allArgs)}`;
   const supersedeKey = latestWins ? key : null;
@@ -292,8 +296,13 @@ function subscribe() {
   watchNotification(THEME_NOTIFICATION, checkTheme);
 }
 
-// HS2 has no shutdown callback, but reloading or quitting sends running tasks
-// SIGTERM (and SIGKILL 5 s later). This shell waits for it to run the commands.
+// HS2 has no shutdown callback (requested in
+// https://github.com/Hammerspoon/Hammerspoon2/issues/528, as HS1 had one), but
+// reloading or quitting sends running tasks SIGTERM (and SIGKILL 5 s later).
+// This shell waits for it to run the commands. Replace it with the callback if
+// Hammerspoon 2 gains one.
+// If Hammerspoon dies without that, as when it crashes or is killed, the shell
+// would outlive it for good, so it also watches its parent and runs them then.
 // The task's pipes may be gone by then, hence the redirection.
 function startGuard() {
   const commands = hooks.stop.flatMap(({ cmd, args }) => {
@@ -305,6 +314,8 @@ function startGuard() {
   if (!commands.length) return;
   const script = [
     "exec </dev/null >/dev/null 2>&1",
+    // Read once: a shell's $PPID may follow the process to launchd.
+    'parent="$PPID"',
     "cleanup() {",
     // Not '': the commands would inherit an ignored TERM.
     "trap : TERM",
@@ -313,7 +324,8 @@ function startGuard() {
     "exit 0",
     "}",
     "trap cleanup TERM",
-    'while :; do sleep 86400 & wait "$!"; done',
+    `while kill -0 "$parent" 2>/dev/null; do sleep ${MacWatcher.guardPoll} & wait "$!"; done`,
+    "cleanup",
   ].join("\n");
   const task = hs.task.create(
     "/bin/sh",
@@ -342,6 +354,8 @@ const MacWatcher = {
   cooldown: 30,
   /** Seconds a command may run before it is terminated. */
   taskTimeout: 30,
+  /** Seconds between the `whenStop` shell's checks that Hammerspoon still runs, read by `start()`. */
+  guardPoll: 30,
 
   /**
    * Runs a command after the system wakes or unlocks.
@@ -389,6 +403,13 @@ const MacWatcher = {
   /** Starts watching, and runs the resume, Wi-Fi and theme hooks. */
   start() {
     if (running) return MacWatcher;
+    // It is written into the guard's shell script, so it must be a plain number.
+    const poll = MacWatcher.guardPoll;
+    if (typeof poll !== "number" || !Number.isFinite(poll) || poll <= 0) {
+      throw new Error(
+        `${name}: guardPoll must be a positive number, not ${poll}`,
+      );
+    }
     running = true;
     startGuard();
     subscribe();

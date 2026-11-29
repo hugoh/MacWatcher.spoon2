@@ -40,6 +40,11 @@ Hammerspoon 2 has no shutdown callback, so there is nothing to add to your confi
 
 - `whenStop` commands run on `stop()`, reload and quit. They run in your login shell, one after another,
   and have 5 seconds in total on reload and quit. Their output is discarded.
+- If Hammerspoon crashes or is killed, the shell notices within `guardPoll` seconds (30 by default) and runs
+  the commands then.
+- This is a workaround: Hammerspoon 2 has no shutdown callback, unlike Hammerspoon 1's `hs.shutdownCallback`
+  ([Hammerspoon2#528](https://github.com/Hammerspoon/Hammerspoon2/issues/528)). A small shell waits for the TERM
+  that Hammerspoon sends running tasks on reload and quit, and runs the commands then.
 - `whenStop` functions run only on `stop()`.
 - `whenSuspend` hooks run on `stop()` but not on reload or quit; register such a command with `whenStop`
   too.
