@@ -506,6 +506,27 @@ test("a whenStop shell that dies early is reported", (t) => {
   assert.ok(env.logs.some((line) => line.includes("whenStop")));
 });
 
+test("the whenStop shell checks on Hammerspoon every 30 s by default", (t) => {
+  const env = setup(t);
+  assert.equal(env.spoon.guardPoll, 30);
+  env.spoon.whenStop(["/bin/s"]).start();
+  const [guard] = env.guards();
+  assert.match(guard.args[1], /sleep 30 &/);
+});
+
+for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, "5; touch x"]) {
+  test(`guardPoll ${JSON.stringify(String(bad))} is rejected before anything starts`, (t) => {
+    const env = setup(t);
+    env.spoon.guardPoll = bad;
+    env.spoon.whenStop(["/bin/s"]);
+    assert.throws(() => env.spoon.start(), /guardPoll/);
+    assert.equal(env.guards().length, 0);
+    env.spoon.guardPoll = 30;
+    env.spoon.start();
+    assert.equal(env.guards().length, 1);
+  });
+}
+
 test("a command registered with whenStop after start() is reported", (t) => {
   const env = setup(t);
   env.spoon.start().whenStop(["/bin/s"]);

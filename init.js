@@ -352,7 +352,7 @@ const MacWatcher = {
   /** Seconds a command may run before it is terminated. */
   taskTimeout: 30,
   /** Seconds between the `whenStop` shell's checks that Hammerspoon still runs, read by `start()`. */
-  guardPoll: 5,
+  guardPoll: 30,
 
   /**
    * Runs a command after the system wakes or unlocks.
@@ -400,6 +400,13 @@ const MacWatcher = {
   /** Starts watching, and runs the resume, Wi-Fi and theme hooks. */
   start() {
     if (running) return MacWatcher;
+    // It is written into the guard's shell script, so it must be a plain number.
+    const poll = MacWatcher.guardPoll;
+    if (typeof poll !== "number" || !Number.isFinite(poll) || poll <= 0) {
+      throw new Error(
+        `${name}: guardPoll must be a positive number, not ${poll}`,
+      );
+    }
     running = true;
     startGuard();
     subscribe();
