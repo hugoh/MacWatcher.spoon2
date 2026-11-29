@@ -302,9 +302,7 @@ function subscribe() {
 // This shell waits for it to run the commands. Replace it with the callback if
 // Hammerspoon 2 gains one.
 // If Hammerspoon dies without that, as when it crashes or is killed, the shell
-// would outlive it for good, so it also watches its parent and ends. It does not
-// run the commands then: Hammerspoon may already be back, and they would undo
-// what its start-up hooks just did.
+// would outlive it for good, so it also watches its parent and runs them then.
 // The task's pipes may be gone by then, hence the redirection.
 function startGuard() {
   const commands = hooks.stop.flatMap(({ cmd, args }) => {
@@ -327,7 +325,7 @@ function startGuard() {
     "}",
     "trap cleanup TERM",
     `while kill -0 "$parent" 2>/dev/null; do sleep ${MacWatcher.guardPoll} & wait "$!"; done`,
-    "exit 0",
+    "cleanup",
   ].join("\n");
   const task = hs.task.create(
     "/bin/sh",
