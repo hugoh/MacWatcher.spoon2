@@ -3,8 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { createHs, loadSpoon } = require("hs2-mock");
 
-const DEFAULTS = "/usr/bin/defaults";
-const GUARD = "/bin/sh";
+const STOPPER = "/usr/bin/perl";
 
 function setup(t) {
   const { hs, ctl } = createHs();
@@ -14,8 +13,7 @@ function setup(t) {
   // After mocking: the spoon binds console methods when it loads.
   const spoon = loadSpoon(path.join(__dirname, ".."), hs);
   t.after(() => spoon.stop());
-  const commands = () =>
-    ctl.tasks.filter((r) => ![DEFAULTS, GUARD].includes(r.launchPath));
+  const commands = () => ctl.tasks.filter((r) => r.launchPath !== STOPPER);
   return {
     hs,
     ctl,
@@ -23,16 +21,8 @@ function setup(t) {
     logs,
     commands,
     ran: () => commands().map((r) => [r.launchPath, ...r.args]),
-    reads: () => ctl.tasks.filter((r) => r.launchPath === DEFAULTS),
-    guards: () => ctl.tasks.filter((r) => r.launchPath === GUARD),
+    stoppers: () => ctl.tasks.filter((r) => r.launchPath === STOPPER),
   };
-}
-
-/** Finishes the latest appearance read; `defaults` exits 1 in light mode. */
-function appearance(env, dark) {
-  const read = env.reads().at(-1);
-  if (dark) read.finish({ stdout: "Dark\n" });
-  else read.finish({ exitCode: 1 });
 }
 
 const RESUME = [
@@ -56,7 +46,7 @@ const ssid = (ctl, name) => {
   ctl.ssid = name;
   ctl.wifi("ssidChange");
 };
-const theme = (ctl) => ctl.notify("AppleInterfaceThemeChangedNotification");
+const theme = (ctl, style) => ctl.setInterfaceStyle(style);
 
 test("registration methods and start()/stop() return the spoon", (t) => {
   const { spoon } = setup(t);
@@ -102,8 +92,7 @@ test("start() twice runs the hooks once", (t) => {
   env.spoon.cooldown = 0;
   env.spoon.whenResume(["/bin/r"]).whenStop(["/bin/s"]).start().start();
   assert.equal(env.commands().length, 1);
-  assert.equal(env.guards().length, 1);
-  assert.equal(env.guards()[0].terminated, false);
+  assert.equal(env.stoppers().length, 0);
 });
 
 test("static arguments are not modified by the extra one", (t) => {
@@ -161,53 +150,28 @@ test("resume events also re-check Wi-Fi and appearance", (t) => {
     .onWifiChange((value) => calls.push(value))
     .onThemeChange((value) => calls.push(value))
     .start();
-  appearance(env, true);
   calls.length = 0;
   env.ctl.ssid = "Office";
   wake(env.ctl);
-  appearance(env, true);
-  assert.deepEqual(calls, ["Office", "dark"]);
+  assert.deepEqual(calls, ["Office", "light"]);
 });
 
-test("a theme change passes the appearance", (t) => {
+test("a theme change passes the appearance, until stop()", (t) => {
   const env = setup(t);
   const calls = [];
   env.spoon.onThemeChange((value) => calls.push(value)).start();
-  assert.deepEqual(env.reads()[0].args, ["read", "-g", "AppleInterfaceStyle"]);
-  appearance(env, true);
-  theme(env.ctl);
-  appearance(env, false);
-  assert.deepEqual(calls, ["dark", "light"]);
-});
-
-test("a late or post-stop appearance read is ignored", (t) => {
-  const env = setup(t);
-  const calls = [];
-  env.spoon.onThemeChange((value) => calls.push(value)).start();
-  theme(env.ctl);
-  const [older, newer] = env.reads();
-  newer.finish({ exitCode: 1 });
-  older.finish({ stdout: "Dark\n" });
-  theme(env.ctl);
+  theme(env.ctl, "dark");
+  theme(env.ctl, "light");
   env.spoon.stop();
-  appearance(env, true);
-  assert.deepEqual(calls, ["light"]);
-});
-
-test("an appearance read that cannot run runs no hook", (t) => {
-  const env = setup(t);
-  const calls = [];
-  env.spoon.onThemeChange((value) => calls.push(value)).start();
-  env.reads()[0].finish({ exitCode: -1, reason: "launchFailed" });
-  assert.deepEqual(calls, []);
-  assert.ok(env.logs.some((line) => line.includes("appearance")));
+  theme(env.ctl, "dark");
+  assert.deepEqual(calls, ["light", "dark", "light"]);
 });
 
 test("without Wi-Fi or theme hooks nothing is read or requested", (t) => {
   const env = setup(t);
   env.ctl.location = false;
   env.spoon.start();
-  assert.equal(env.reads().length, 0);
+  assert.equal(env.ctl.tasks.length, 0);
   assert.equal(env.ctl.locationRequests, 0);
   assert.deepEqual(
     env.logs.filter((line) => line.includes("SSID")),
@@ -319,10 +283,9 @@ test("pending runs of one command with different arguments both happen", async (
 test("only the latest pending Wi-Fi or theme run happens", async (t) => {
   const env = setup(t);
   env.spoon.onWifiChange(["/bin/w"], 5).onThemeChange(["/bin/t"], 5).start();
-  appearance(env, true);
+  theme(env.ctl, "dark");
   ssid(env.ctl, "Office");
-  theme(env.ctl);
-  appearance(env, false);
+  theme(env.ctl, "light");
   await env.ctl.advance(5);
   assert.deepEqual(env.ran(), [
     ["/bin/w", "Office"],
@@ -360,11 +323,12 @@ test("theme hooks that share an executable all run", async (t) => {
     .onThemeChange(["/bin/n", "a"], 5)
     .onThemeChange(["/bin/n", "b"])
     .start();
-  appearance(env, true);
+  theme(env.ctl, "dark");
   await env.ctl.advance(5);
   assert.deepEqual(env.ran().sort(), [
     ["/bin/n", "a", "dark"],
     ["/bin/n", "b", "dark"],
+    ["/bin/n", "b", "light"],
   ]);
 });
 
@@ -458,7 +422,7 @@ test("stop() removes the watchers and cancels pending runs", async (t) => {
   wake(env.ctl);
   sleep(env.ctl);
   ssid(env.ctl, "Office");
-  theme(env.ctl);
+  theme(env.ctl, "dark");
   await env.ctl.advance(10);
   assert.equal(env.ctl.tasks.length, before);
 });
@@ -472,63 +436,113 @@ test("stop() runs suspend hooks at once, even delayed or in cooldown", (t) => {
   assert.deepEqual(env.ran(), [["/bin/now"], ["/bin/halt"], ["/bin/now"]]);
 });
 
-test("stop() runs a function whenStop hook once", (t) => {
-  const env = setup(t);
-  let count = 0;
-  env.spoon
-    .whenStop(() => {
-      throw new Error("first");
-    })
-    .whenStop(() => count++)
-    .start()
-    .stop()
-    .stop();
-  assert.equal(count, 1);
-  assert.equal(env.guards().length, 0);
-});
+/** The command line a whenStop task hands to the login shell. */
+const stopLine = (task) => task.args.at(-1).split("\n").at(-1);
 
-test("stop() terminates the whenStop shell once instead of running commands", (t) => {
-  const env = setup(t);
-  env.spoon.whenStop(["/bin/work-focus", "stop"]).start();
-  const [guard] = env.guards();
-  assert.equal(guard.task.isRunning, true);
-  assert.equal(guard.terminated, false);
-  env.spoon.stop().stop();
-  assert.equal(guard.terminated, true);
-  assert.deepEqual(env.ran(), []);
-  assert.equal(env.guards().length, 1);
-});
-
-test("a whenStop shell that dies early is reported", (t) => {
-  const env = setup(t);
-  env.spoon.whenStop(["/bin/s"]).start();
-  env.guards()[0].finish({ exitCode: 9, reason: "uncaughtSignal" });
-  assert.ok(env.logs.some((line) => line.includes("whenStop")));
-});
-
-test("the whenStop shell checks on Hammerspoon every 30 s by default", (t) => {
-  const env = setup(t);
-  assert.equal(env.spoon.guardPoll, 30);
-  env.spoon.whenStop(["/bin/s"]).start();
-  const [guard] = env.guards();
-  assert.match(guard.args[1], /sleep 30 &/);
-});
-
-for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, "5; touch x"]) {
-  test(`guardPoll ${JSON.stringify(String(bad))} is rejected before anything starts`, (t) => {
+for (const [how, end] of [
+  ["stop()", (spoon) => spoon.stop()],
+  ["shutdown() on reload", (spoon) => spoon.shutdown("reload")],
+  ["shutdown() on quit", (spoon) => spoon.shutdown("quit")],
+]) {
+  test(`${how} runs whenStop hooks once, in order, waiting for each command`, (t) => {
     const env = setup(t);
-    env.spoon.guardPoll = bad;
-    env.spoon.whenStop(["/bin/s"]);
-    assert.throws(() => env.spoon.start(), /guardPoll/);
-    assert.equal(env.guards().length, 0);
-    env.spoon.guardPoll = 30;
-    env.spoon.start();
-    assert.equal(env.guards().length, 1);
+    const order = [];
+    env.ctl.respondToTasks((task) => {
+      order.push(stopLine(task));
+      return undefined;
+    });
+    env.spoon
+      .whenStop(() => {
+        throw new Error("boom");
+      })
+      .whenStop(["/bin/a", "it's"])
+      .whenStop(() => order.push("function"))
+      .whenStop(["~/b"])
+      .start();
+    assert.deepEqual(order, []);
+    end(env.spoon);
+    end(env.spoon);
+    assert.equal(order.length, 3);
+    assert.ok(order[0].includes("/bin/a"));
+    assert.equal(order[1], "function");
+    assert.ok(order[2].includes("/Users/mock/b"));
+    assert.deepEqual(
+      env.stoppers().map((r) => [r.waited, r.inputClosed]),
+      [
+        [true, true],
+        [true, true],
+      ],
+    );
+    assert.ok(env.logs.some((line) => line.includes("boom")));
   });
 }
 
-test("a command registered with whenStop after start() is reported", (t) => {
+test("shutdown() stops watching, and leaves suspend hooks alone", (t) => {
   const env = setup(t);
-  env.spoon.start().whenStop(["/bin/s"]);
-  assert.ok(env.logs.some((line) => line.includes("start()")));
+  const calls = [];
+  env.spoon.cooldown = 0;
+  env.spoon
+    .whenResume(() => calls.push("resume"))
+    .whenSuspend(() => calls.push("suspend"))
+    .start();
+  env.spoon.shutdown("reload");
+  wake(env.ctl);
+  sleep(env.ctl);
+  assert.deepEqual(calls, ["resume"]);
 });
+
+test("shutdown() without start() runs nothing", (t) => {
+  const env = setup(t);
+  env.spoon.whenStop(["/bin/s"]).shutdown("quit");
+  assert.equal(env.ctl.tasks.length, 0);
+});
+
+test("a command registered with whenStop after start() runs too", (t) => {
+  const env = setup(t);
+  env.spoon.start().whenStop(["/bin/late"]).stop();
+  assert.ok(stopLine(env.stoppers()[0]).includes("/bin/late"));
+});
+
+test("whenStop commands share stopTimeout, and the rest are skipped after it", (t) => {
+  const env = setup(t);
+  assert.equal(env.spoon.stopTimeout, 5);
+  let now = 100;
+  env.hs.timer.secondsSinceEpoch = () => now;
+  env.ctl.respondToTasks(() => {
+    now += 3.5;
+    return undefined;
+  });
+  env.spoon
+    .whenStop(["/bin/a"])
+    .whenStop(["/bin/b"])
+    .whenStop(["/bin/c"])
+    .start()
+    .stop();
+  assert.deepEqual(
+    env.stoppers().map((r) => r.args[2]),
+    ["5", "2"],
+  );
+  assert.ok(
+    env.logs.some((l) => l.includes("Skipping") && l.includes("/bin/c")),
+  );
+});
+
+test("a failed whenStop command is reported", (t) => {
+  const env = setup(t);
+  env.spoon.whenStop(["/bin/s"]).start().stop();
+  env.stoppers()[0].finish({ exitCode: 9 });
+  assert.ok(env.logs.some((l) => l.includes("/bin/s") && l.includes("failed")));
+});
+
+for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, "5"]) {
+  test(`stopTimeout ${JSON.stringify(String(bad))} is rejected before anything starts`, (t) => {
+    const env = setup(t);
+    env.spoon.stopTimeout = bad;
+    env.spoon.whenResume(["/bin/r"]);
+    assert.throws(() => env.spoon.start(), /stopTimeout/);
+    assert.equal(env.ctl.tasks.length, 0);
+    env.spoon.stopTimeout = 5;
+    env.spoon.start();
+    assert.equal(env.ctl.tasks.length, 1);
+  });
+}

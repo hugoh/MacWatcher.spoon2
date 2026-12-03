@@ -3,5 +3,5 @@
   "author": "Hugo Haas",
   "version": "0.0.0",
   "description": "Runs commands on sleep, wake, Wi-Fi and appearance changes",
-  "minimumHSVersion": "1.0.0-beta.4"
+  "minimumHSVersion": "1.0.0-beta.5"
 }

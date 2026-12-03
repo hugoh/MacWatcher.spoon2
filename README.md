@@ -6,7 +6,7 @@ sleep, wake, Wi-Fi and appearance changes. The Hammerspoon 1 version is
 
 ## Requirements
 
-Hammerspoon 2. Wi-Fi hooks need Location Services permission to read the network name; `start()` asks
+Hammerspoon 2 1.0.0-beta.5 or later. Wi-Fi hooks need Location Services permission to read the network name; `start()` asks
 for it.
 
 ## Install
@@ -21,6 +21,7 @@ Download `MacWatcher.spoon2.zip` from the
 const macWatcher = hs.spoons.load("MacWatcher");
 macWatcher.cooldown = 30; // seconds before the same event runs its hooks again
 macWatcher.taskTimeout = 30; // seconds before a command is terminated
+macWatcher.stopTimeout = 5; // seconds for all whenStop commands together
 
 macWatcher
   .whenResume(["~/bin/on-wake"], 5) // 5 s after wake or unlock
@@ -32,22 +33,18 @@ macWatcher
 ```
 
 A hook is either a function or a command: an array with the executable's full path (a leading `~/` is
-expanded), then its arguments. Register `whenStop` commands before `start()`.
+expanded), then its arguments.
 
 ### Reload and quit
 
-Hammerspoon 2 has no shutdown callback, so there is nothing to add to your configuration for `whenStop`:
+`hs.spoons.load()` makes Hammerspoon call the Spoon before a reload or quit, so there is nothing to add to your
+configuration for `whenStop`:
 
-- `whenStop` commands run on `stop()`, reload and quit. They run in your login shell, one after another,
-  and have 5 seconds in total on reload and quit. Their output is discarded.
-- If Hammerspoon crashes or is killed, the shell notices within `guardPoll` seconds (30 by default) and runs
-  the commands then.
-- This is a workaround: Hammerspoon 2 has no shutdown callback, unlike Hammerspoon 1's `hs.shutdownCallback`
-  ([Hammerspoon2#528](https://github.com/Hammerspoon/Hammerspoon2/issues/528)). A small shell waits for the TERM
-  that Hammerspoon sends running tasks on reload and quit, and runs the commands then.
-- `whenStop` functions run only on `stop()`.
-- `whenSuspend` hooks run on `stop()` but not on reload or quit; register such a command with `whenStop`
-  too.
+- `whenStop` hooks run on `stop()`, reload and quit, one after another, in the order registered.
+- Hammerspoon waits for them. Commands run in your login shell, their output is discarded, and together they
+  have `stopTimeout` seconds (5 by default).
+- They don't run if Hammerspoon crashes or is killed.
+- `whenSuspend` hooks run on `stop()` but not on reload or quit; register such a hook with `whenStop` too.
 
 ## Develop
 

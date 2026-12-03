@@ -24,7 +24,6 @@ const NOTIFICATIONS = {
   ],
   suspend: ["com.apple.screensaver.didstart", "com.apple.screenIsLocked"],
 };
-const THEME_NOTIFICATION = "AppleInterfaceThemeChangedNotification";
 // These pass the current state: a newer run supersedes an older one.
 const LATEST_WINS = new Set(["wifi", "theme"]);
 const MAX_OUTPUT = 2000;
@@ -68,13 +67,7 @@ const replaced = new WeakSet();
 let hookCount = 0;
 /** @type {Subscription[]} */
 let unsubscribers = [];
-/**
- * the shell that runs the whenStop commands when terminated
- * @type {HSTask | null}
- */
-let guard = null;
 let running = false;
-let themeReads = 0;
 
 /** @param {string} path */
 const expandHome = (path) =>
@@ -114,12 +107,12 @@ function runTask(path, args, supersedeKey) {
   const task = hs.task.create(
     expandHome(path),
     args,
-    (exitCode, reason) => {
+    (exitCode, reason, error) => {
       watchdog?.stop();
       if (supersedeKey && latest.get(supersedeKey) === task)
         latest.delete(supersedeKey);
       if ((exitCode !== 0 || reason !== "exit") && !replaced.has(task))
-        warn(`${command} failed: ${reason} ${exitCode}\n${output}`);
+        warn(`${command} failed: ${reason} ${exitCode}\n${error ?? output}`);
     },
     null,
     // Reading the output also keeps a chatty command from blocking on a full pipe.
@@ -210,31 +203,8 @@ function checkWifi() {
   fire("wifi", [ssid ?? ""]);
 }
 
-// HS2 has no API for the appearance; `defaults` exits 1 in light mode, where the
-// key is absent.
 function checkTheme() {
-  if (!hooks.theme.length) return;
-  const read = ++themeReads;
-  let output = "";
-  const task = hs.task.create(
-    "/usr/bin/defaults",
-    ["read", "-g", "AppleInterfaceStyle"],
-    (exitCode, reason) => {
-      if (read !== themeReads) return;
-      if (reason !== "exit") {
-        warn(`Cannot read the appearance: ${reason}`);
-        return;
-      }
-      const dark = exitCode === 0 && output.trim() === "Dark";
-      fire("theme", [dark ? "dark" : "light"]);
-    },
-    null,
-    (stream, data) => {
-      if (stream === "stdout") output += data;
-    },
-  );
-  task.start();
-  task.closeInput();
+  if (hooks.theme.length) fire("theme", [hs.hostinfo.interfaceStyle()]);
 }
 
 function onResume() {
@@ -293,53 +263,63 @@ function subscribe() {
     () => hs.wifi.on("ssidChange", checkWifi),
     () => hs.wifi.off("ssidChange", checkWifi),
   );
-  watchNotification(THEME_NOTIFICATION, checkTheme);
+  watch(
+    "interfaceStyle",
+    () => hs.hostinfo.on("interfaceStyle", checkTheme),
+    () => hs.hostinfo.off("interfaceStyle", checkTheme),
+  );
 }
 
-// HS2 has no shutdown callback (requested in
-// https://github.com/Hammerspoon/Hammerspoon2/issues/528, as HS1 had one), but
-// reloading or quitting sends running tasks SIGTERM (and SIGKILL 5 s later).
-// This shell waits for it to run the commands. Replace it with the callback if
-// Hammerspoon 2 gains one.
-// If Hammerspoon dies without that, as when it crashes or is killed, the shell
-// would outlive it for good, so it also watches its parent and runs them then.
-// The task's pipes may be gone by then, hence the redirection.
-function startGuard() {
-  const commands = hooks.stop.flatMap(({ cmd, args }) => {
-    if (typeof cmd === "function") return [];
-    const line = [expandHome(cmd), ...args].map(quote).join(" ");
-    // A login shell, for the user's PATH.
-    return [`"\${SHELL:-/bin/sh}" -lc ${quote(line)}`];
-  });
-  if (!commands.length) return;
+/**
+ * Runs a command in a login shell, for the user's PATH, and blocks until it ends:
+ * nothing asynchronous survives the teardown on reload and quit.
+ * @param {string[]} command
+ * @param {number} seconds before the command is ended
+ */
+function runAndWait(command, seconds) {
+  const [path, ...args] = command;
+  const line = [expandHome(path), ...args].map(quote).join(" ");
+  info(`Running ${command.join(" ")}`);
   const script = [
+    // Nothing reads the pipes while Hammerspoon is blocked, so a full one would hang.
     "exec </dev/null >/dev/null 2>&1",
-    // Read once: a shell's $PPID may follow the process to launchd.
-    'parent="$PPID"',
-    "cleanup() {",
-    // Not '': the commands would inherit an ignored TERM.
-    "trap : TERM",
-    'kill "$!"',
-    ...commands,
-    "exit 0",
-    "}",
-    "trap cleanup TERM",
-    `while kill -0 "$parent" 2>/dev/null; do sleep ${MacWatcher.guardPoll} & wait "$!"; done`,
-    "cleanup",
+    `exec "\${SHELL:-/bin/sh}" -lc ${quote(line)}`,
   ].join("\n");
+  // waitUntilExit() has no timeout; the alarm survives exec and ends the command.
   const task = hs.task.create(
-    "/bin/sh",
-    ["-c", script],
+    "/usr/bin/perl",
+    ["-e", "alarm shift; exec @ARGV", String(seconds), "/bin/sh", "-c", script],
     (exitCode, reason) => {
-      if (guard !== task) return;
-      guard = null;
-      warn(`The whenStop shell ended early: ${reason} ${exitCode}`);
+      if (exitCode !== 0 || reason !== "exit")
+        warn(`${command.join(" ")} failed: ${reason} ${exitCode}`);
     },
     null,
     null,
   );
-  guard = task;
   task.start();
+  task.closeInput();
+  task.waitUntilExit();
+}
+
+function runStopHooks() {
+  const deadline = hs.timer.secondsSinceEpoch() + MacWatcher.stopTimeout;
+  for (const { cmd, args } of hooks.stop) {
+    if (typeof cmd === "function") {
+      execute(cmd, [], null);
+      continue;
+    }
+    const seconds = Math.ceil(deadline - hs.timer.secondsSinceEpoch());
+    if (seconds > 0) runAndWait([cmd, ...args], seconds);
+    else warn(`Skipping ${cmd}: stopTimeout is used up`);
+  }
+}
+
+function unwatch() {
+  running = false;
+  for (const unsubscribe of unsubscribers) unsubscribe();
+  unsubscribers = [];
+  for (const timer of pending.values()) timer.stop();
+  pending.clear();
 }
 
 /**
@@ -354,8 +334,8 @@ const MacWatcher = {
   cooldown: 30,
   /** Seconds a command may run before it is terminated. */
   taskTimeout: 30,
-  /** Seconds between the `whenStop` shell's checks that Hammerspoon still runs, read by `start()`. */
-  guardPoll: 30,
+  /** Seconds all `whenStop` commands together may take. Hammerspoon is blocked while they run. */
+  stopTimeout: 5,
 
   /**
    * Runs a command after the system wakes or unlocks.
@@ -389,29 +369,22 @@ const MacWatcher = {
   onThemeChange: (command, delay) => register("theme", command, delay),
 
   /**
-   * Runs a command on `stop()`, and when Hammerspoon reloads or quits. Register it
-   * before `start()`. On reload and quit only commands run, not functions, and they
-   * have 5 seconds in total.
+   * Runs a command or function on `stop()`, and when Hammerspoon reloads or quits.
+   * They run one after another, in the order registered, and Hammerspoon waits for them.
    * @param {Command} command
    */
-  whenStop(command) {
-    if (running && typeof command !== "function")
-      warn("whenStop() command ignored until the next start()");
-    return register("stop", command);
-  },
+  whenStop: (command) => register("stop", command),
 
   /** Starts watching, and runs the resume, Wi-Fi and theme hooks. */
   start() {
     if (running) return MacWatcher;
-    // It is written into the guard's shell script, so it must be a plain number.
-    const poll = MacWatcher.guardPoll;
-    if (typeof poll !== "number" || !Number.isFinite(poll) || poll <= 0) {
+    const { stopTimeout } = MacWatcher;
+    if (!Number.isFinite(stopTimeout) || stopTimeout <= 0) {
       throw new Error(
-        `${name}: guardPoll must be a positive number, not ${poll}`,
+        `${name}: stopTimeout must be a positive number, not ${stopTimeout}`,
       );
     }
     running = true;
-    startGuard();
     subscribe();
     if (hooks.wifi.length && !hs.permissions.checkLocation())
       hs.permissions.requestLocation();
@@ -424,23 +397,21 @@ const MacWatcher = {
   /** Stops watching, runs the suspend hooks without their delay, then the whenStop hooks. */
   stop() {
     if (!running) return MacWatcher;
-    running = false;
-    for (const unsubscribe of unsubscribers) unsubscribe();
-    unsubscribers = [];
-    themeReads++;
-    for (const timer of pending.values()) timer.stop();
-    pending.clear();
+    unwatch();
     fire("suspend", [], true);
-    for (const { cmd } of hooks.stop) {
-      if (typeof cmd === "function") execute(cmd, [], null);
-    }
-    // The shell runs the commands when terminated, so they run only once.
-    // shortcut: a stop() within milliseconds of start() can beat the shell's
-    // trap and skip them; have the shell signal readiness if that ever matters.
-    const shell = guard;
-    guard = null;
-    shell?.terminate();
+    runStopHooks();
     return MacWatcher;
+  },
+
+  /**
+   * Called by Hammerspoon before a reload or quit: stops watching and runs the
+   * whenStop hooks. Suspend hooks don't run, as their commands would be cut off.
+   * @param {"reload" | "quit"} _reason
+   */
+  shutdown(_reason) {
+    if (!running) return;
+    unwatch();
+    runStopHooks();
   },
 };
 
