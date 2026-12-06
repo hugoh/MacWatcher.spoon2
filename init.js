@@ -94,6 +94,19 @@ function register(type, command, delay = 0) {
 }
 
 /**
+ * @param {string} command
+ * @param {number} exitCode
+ * @param {string} reason
+ * @param {string} [detail]
+ */
+function warnIfFailed(command, exitCode, reason, detail) {
+  if (exitCode !== 0 || reason !== "exit")
+    warn(
+      `${command} failed: ${reason} ${exitCode}${detail ? `\n${detail}` : ""}`,
+    );
+}
+
+/**
  * @param {string} path
  * @param {string[]} args
  * @param {string | null} supersedeKey
@@ -111,8 +124,8 @@ function runTask(path, args, supersedeKey) {
       watchdog?.stop();
       if (supersedeKey && latest.get(supersedeKey) === task)
         latest.delete(supersedeKey);
-      if ((exitCode !== 0 || reason !== "exit") && !replaced.has(task))
-        warn(`${command} failed: ${reason} ${exitCode}\n${error ?? output}`);
+      if (!replaced.has(task))
+        warnIfFailed(command, exitCode, reason, error ?? output);
     },
     null,
     // Reading the output also keeps a chatty command from blocking on a full pipe.
@@ -143,11 +156,13 @@ function runTask(path, args, supersedeKey) {
  * @param {string | null} supersedeKey
  */
 function execute(cmd, args, supersedeKey) {
-  if (typeof cmd !== "function") return runTask(cmd, args, supersedeKey);
   try {
-    cmd(...args);
+    if (typeof cmd === "function") cmd(...args);
+    else runTask(cmd, args, supersedeKey);
   } catch (error) {
-    warn(`Hook function failed: ${error}`);
+    warn(
+      `Hook ${typeof cmd === "function" ? "function" : cmd} failed: ${error}`,
+    );
   }
 }
 
@@ -189,7 +204,9 @@ function fire(type, args = [], now = false) {
     return;
   lastRuns.set(type, { args: key, time });
   if (type === "resume") lastRuns.delete("suspend");
-  if (type === "suspend") lastRuns.delete("resume");
+  if (type === "suspend")
+    for (const other of /** @type {const} */ (["resume", "wifi", "theme"]))
+      lastRuns.delete(other);
   for (const hook of hooks[type]) schedule(type, hook, args, now);
 }
 
@@ -289,10 +306,7 @@ function runAndWait(command, seconds) {
   const task = hs.task.create(
     "/usr/bin/perl",
     ["-e", "alarm shift; exec @ARGV", String(seconds), "/bin/sh", "-c", script],
-    (exitCode, reason) => {
-      if (exitCode !== 0 || reason !== "exit")
-        warn(`${command.join(" ")} failed: ${reason} ${exitCode}`);
-    },
+    (exitCode, reason) => warnIfFailed(command.join(" "), exitCode, reason),
     null,
     null,
   );
@@ -314,12 +328,35 @@ function runStopHooks() {
   }
 }
 
+/**
+ * @callback NumberCheck
+ * @param {number} value
+ * @returns {boolean}
+ */
+
+/**
+ * @param {"stopTimeout" | "taskTimeout" | "cooldown"} setting
+ * @param {NumberCheck} isValid
+ * @param {string} expected
+ */
+function requireNumber(setting, isValid, expected) {
+  const value = MacWatcher[setting];
+  if (!Number.isFinite(value) || !isValid(value))
+    throw new Error(`${name}: ${setting} must be ${expected}, not ${value}`);
+}
+
 function unwatch() {
   running = false;
   for (const unsubscribe of unsubscribers) unsubscribe();
   unsubscribers = [];
   for (const timer of pending.values()) timer.stop();
   pending.clear();
+  for (const task of latest.values()) {
+    if (!task.isRunning) continue;
+    replaced.add(task);
+    task.terminate();
+  }
+  latest.clear();
 }
 
 /**
@@ -378,12 +415,9 @@ const MacWatcher = {
   /** Starts watching, and runs the resume, Wi-Fi and theme hooks. */
   start() {
     if (running) return MacWatcher;
-    const { stopTimeout } = MacWatcher;
-    if (!Number.isFinite(stopTimeout) || stopTimeout <= 0) {
-      throw new Error(
-        `${name}: stopTimeout must be a positive number, not ${stopTimeout}`,
-      );
-    }
+    requireNumber("stopTimeout", (value) => value > 0, "a positive number");
+    requireNumber("taskTimeout", (value) => value > 0, "a positive number");
+    requireNumber("cooldown", (value) => value >= 0, "zero or more");
     running = true;
     subscribe();
     if (hooks.wifi.length && !hs.permissions.checkLocation())

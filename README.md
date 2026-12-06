@@ -43,6 +43,7 @@ configuration for `whenStop`:
 - `whenStop` hooks run on `stop()`, reload and quit, one after another, in the order registered.
 - Hammerspoon waits for them. Commands run in your login shell, their output is discarded, and together they
   have `stopTimeout` seconds (5 by default).
+- A command still running at the timeout is ended, but not the processes it started.
 - They don't run if Hammerspoon crashes or is killed.
 - `whenSuspend` hooks run on `stop()` but not on reload or quit; register such a hook with `whenStop` too.
 

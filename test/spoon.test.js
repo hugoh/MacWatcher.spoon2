@@ -546,3 +546,74 @@ for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, "5"]) {
     assert.equal(env.ctl.tasks.length, 1);
   });
 }
+
+test("a suspend lets the next resume re-check Wi-Fi and appearance within the cooldown", (t) => {
+  const env = setup(t);
+  const calls = [];
+  env.spoon
+    .onWifiChange((value) => calls.push(value))
+    .onThemeChange((value) => calls.push(value))
+    .start();
+  calls.length = 0;
+  sleep(env.ctl);
+  wake(env.ctl);
+  assert.deepEqual(calls, ["", "light"]);
+});
+
+test("a command that cannot start does not stop the other hooks", (t) => {
+  const env = setup(t);
+  const create = env.hs.task.create;
+  env.hs.task.create = (path, ...rest) => {
+    const task = create(path, ...rest);
+    if (path === "/bin/missing")
+      task.start = () => {
+        throw new Error("no such file");
+      };
+    return task;
+  };
+  env.spoon.whenResume(["/bin/missing"]).whenResume(["/bin/ok"]);
+  env.spoon.onWifiChange(["/bin/w"]);
+  env.ctl.ssid = "Home";
+  env.spoon.start();
+  assert.ok(env.ran().some((c) => c[0] === "/bin/ok"));
+  assert.ok(env.ran().some((c) => c[0] === "/bin/w"));
+  assert.ok(
+    env.logs.some(
+      (l) => l.includes("/bin/missing") && l.includes("no such file"),
+    ),
+  );
+});
+
+for (const setting of ["taskTimeout", "cooldown"]) {
+  for (const bad of [Number.NaN, -1, "5"]) {
+    test(`${setting} ${JSON.stringify(String(bad))} is rejected before anything starts`, (t) => {
+      const env = setup(t);
+      env.spoon[setting] = bad;
+      env.spoon.whenResume(["/bin/r"]);
+      assert.throws(() => env.spoon.start(), new RegExp(setting));
+      assert.equal(env.ctl.tasks.length, 0);
+    });
+  }
+}
+
+test("stop() terminates running Wi-Fi and theme commands, without reporting them", (t) => {
+  const env = setup(t);
+  env.ctl.ssid = "Home";
+  env.spoon.onWifiChange(["/bin/w"]).onThemeChange(["/bin/t"]).start();
+  const [wifi, themeRun] = env.commands();
+  env.spoon.stop();
+  assert.deepEqual([wifi.terminated, themeRun.terminated], [true, true]);
+  wifi.finish({ exitCode: 15, reason: "uncaughtSignal" });
+  assert.deepEqual(
+    env.logs.filter((l) => /failed/.test(l)),
+    [],
+  );
+});
+
+test("start() after stop() runs the hooks again", (t) => {
+  const env = setup(t);
+  env.spoon.whenResume(["/bin/r"]).start().stop();
+  const before = env.ran().length;
+  env.spoon.start();
+  assert.equal(env.ran().length, before + 1);
+});
