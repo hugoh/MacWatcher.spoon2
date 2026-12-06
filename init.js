@@ -329,14 +329,8 @@ function runStopHooks() {
 }
 
 /**
- * @callback NumberCheck
- * @param {number} value
- * @returns {boolean}
- */
-
-/**
  * @param {"stopTimeout" | "taskTimeout" | "cooldown"} setting
- * @param {NumberCheck} isValid
+ * @param {(value: number) => boolean} isValid
  * @param {string} expected
  */
 function requireNumber(setting, isValid, expected) {
