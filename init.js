@@ -195,19 +195,21 @@ function schedule(type, { id, cmd, args, delay }, extraArgs, immediate) {
  * @param {HookType} type
  * @param {string[]} [args]
  * @param {boolean} [now] run delayed hooks at once and ignore the cooldown
+ * @returns {boolean} whether the hooks were run
  */
 function fire(type, args = [], now = false) {
   const time = hs.timer.secondsSinceEpoch();
   const last = lastRuns.get(type);
   const key = JSON.stringify(args);
   if (!now && last?.args === key && time - last.time < MacWatcher.cooldown)
-    return;
+    return false;
   lastRuns.set(type, { args: key, time });
   if (type === "resume") lastRuns.delete("suspend");
   if (type === "suspend")
     for (const other of /** @type {const} */ (["resume", "wifi", "theme"]))
       lastRuns.delete(other);
   for (const hook of hooks[type]) schedule(type, hook, args, now);
+  return true;
 }
 
 function checkWifi() {
@@ -225,15 +227,13 @@ function checkTheme() {
 }
 
 function onResume() {
-  info("Resume");
-  fire("resume");
+  if (fire("resume")) info("Resume");
   checkWifi();
   checkTheme();
 }
 
 function onSuspend() {
-  info("Suspend");
-  fire("suspend");
+  if (fire("suspend")) info("Suspend");
 }
 
 /**
