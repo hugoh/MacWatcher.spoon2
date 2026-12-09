@@ -617,3 +617,14 @@ test("start() after stop() runs the hooks again", (t) => {
   env.spoon.start();
   assert.equal(env.ran().length, before + 1);
 });
+
+test("several events for one lock or unlock are logged once", (t) => {
+  const env = setup(t);
+  env.spoon.start();
+  env.logs.length = 0;
+  for (const event of SUSPEND) event(env.ctl);
+  for (const event of RESUME) event(env.ctl);
+  const count = (text) => env.logs.filter((l) => l.includes(text)).length;
+  assert.equal(count("Suspend"), 1);
+  assert.equal(count("Resume"), 1);
+});
