@@ -6,7 +6,7 @@ sleep, wake, Wi-Fi and appearance changes. The Hammerspoon 1 version is
 
 ## Requirements
 
-Hammerspoon 2 1.0.0-beta.5 or later. Wi-Fi hooks need Location Services permission to read the network name; `start()` asks
+Hammerspoon 2 1.0.0-beta.6 or later. Wi-Fi hooks need Location Services permission to read the network name; `start()` asks
 for it.
 
 ## Install
