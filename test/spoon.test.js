@@ -467,7 +467,7 @@ for (const [how, end] of [
     assert.equal(order[1], "function");
     assert.ok(order[2].includes("/Users/mock/b"));
     assert.deepEqual(
-      env.stoppers().map((r) => [r.waited, r.inputClosed]),
+      env.stoppers().map((r) => [r.blocked, r.inputClosed]),
       [
         [true, true],
         [true, true],

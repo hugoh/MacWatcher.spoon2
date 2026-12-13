@@ -302,7 +302,8 @@ function runAndWait(command, seconds) {
     "exec </dev/null >/dev/null 2>&1",
     `exec "\${SHELL:-/bin/sh}" -lc ${quote(line)}`,
   ].join("\n");
-  // waitUntilExit() has no timeout; the alarm survives exec and ends the command.
+  // A blockUntilExit() timeout would leave the command running; the alarm survives
+  // exec and ends it.
   const task = hs.task.create(
     "/usr/bin/perl",
     ["-e", "alarm shift; exec @ARGV", String(seconds), "/bin/sh", "-c", script],
@@ -312,7 +313,7 @@ function runAndWait(command, seconds) {
   );
   task.start();
   task.closeInput();
-  task.waitUntilExit();
+  task.blockUntilExit();
 }
 
 function runStopHooks() {
