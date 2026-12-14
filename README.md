@@ -6,7 +6,7 @@ sleep, wake, Wi-Fi and appearance changes. The Hammerspoon 1 version is
 
 ## Requirements
 
-Hammerspoon 2 1.0.0-beta.6 or later. Wi-Fi hooks need Location Services permission to read the network name; `start()` asks
+Hammerspoon 2 1.0.0-beta.8 or later. Wi-Fi hooks need Location Services permission to read the network name; `start()` asks
 for it.
 
 ## Install
@@ -20,7 +20,7 @@ Download `MacWatcher.spoon2.zip` from the
 ```js
 const macWatcher = hs.spoons.load("MacWatcher");
 macWatcher.cooldown = 30; // seconds before the same event runs its hooks again
-macWatcher.taskTimeout = 30; // seconds before a command is terminated
+macWatcher.taskTimeout = 30; // seconds before a command, and what it started, is terminated
 macWatcher.stopTimeout = 5; // seconds for all whenStop commands together
 
 macWatcher
