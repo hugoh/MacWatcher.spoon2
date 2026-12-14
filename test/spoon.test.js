@@ -389,7 +389,7 @@ test("overlapping runs of other hooks are left to finish", (t) => {
   );
 });
 
-test("a command running past taskTimeout is terminated", async (t) => {
+test("a command running past taskTimeout is terminated, with what it started", async (t) => {
   const env = setup(t);
   env.spoon.taskTimeout = 10;
   env.spoon.whenResume(["/bin/slow"]).whenSuspend(["/bin/quick"]).start();
@@ -398,6 +398,7 @@ test("a command running past taskTimeout is terminated", async (t) => {
   quick.finish();
   await env.ctl.advance(10);
   assert.deepEqual([slow.terminated, quick.terminated], [true, false]);
+  assert.equal(slow.groupTerminated, true);
 });
 
 test("a failed command is logged with its output", (t) => {

@@ -136,7 +136,7 @@ function runTask(path, args, supersedeKey) {
   watchdog = hs.timer.doAfter(MacWatcher.taskTimeout, () => {
     if (!task.isRunning) return;
     warn(`Terminating ${command} after ${MacWatcher.taskTimeout} s`);
-    task.terminate();
+    task.terminateProcessGroup();
   });
   if (supersedeKey) {
     const previous = latest.get(supersedeKey);
@@ -364,7 +364,7 @@ function unwatch() {
 const MacWatcher = {
   /** Seconds before the same event runs its hooks again. A resume or suspend always runs if the other one happened since. */
   cooldown: 30,
-  /** Seconds a command may run before it is terminated. */
+  /** Seconds a command may run before it and the processes it started are terminated. */
   taskTimeout: 30,
   /** Seconds all `whenStop` commands together may take. Hammerspoon is blocked while they run. */
   stopTimeout: 5,
