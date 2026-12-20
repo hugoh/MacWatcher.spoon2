@@ -43,6 +43,8 @@ jobs:
     uses: hugoh/gh-workflows/.github/workflows/release.yml@ceb93b2ed38d0534d90ed8c37d7b3cb5bee2493a # v1.43.0
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     with:
       package-command: mise run package
       package-artifacts: "*.spoon2.zip"
