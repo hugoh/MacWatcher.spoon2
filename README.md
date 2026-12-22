@@ -11,25 +11,48 @@ for it.
 
 ## Install
 
-Download `MacWatcher.spoon2.zip` from the
-[latest release](https://github.com/hugoh/MacWatcher.spoon2/releases/latest), unzip it, and double-click
-`MacWatcher.spoon2`.
+Add this to your Hammerspoon 2 config:
+
+```js
+hs.spoons.use("MacWatcher", {
+  source:
+    "https://github.com/hugoh/MacWatcher.spoon2/releases/latest/download/MacWatcher.spoon2.zip",
+  start: true,
+});
+```
+
+The first time it runs, it downloads and installs the Spoon in the background, with a notification when it is ready.
+After that it loads the installed copy.
+
+- **Update**: run `hs.spoons.update("MacWatcher")` in the console, then reload your config.
+- **Pin a version**: use a [release](https://github.com/hugoh/MacWatcher.spoon2/releases)'s own zip URL as `source`, and
+  its SHA-256, shown on the release page, as `sha256`.
+- **Install by hand**: download `MacWatcher.spoon2.zip` from the
+  [latest release](https://github.com/hugoh/MacWatcher.spoon2/releases/latest), unzip it, and double-click
+  `MacWatcher.spoon2`. `source` is then not needed, but `hs.spoons.update()` can't update it.
+
+Use the release zip, not `source: "hugoh/MacWatcher.spoon2"`: the repository is not a ready-to-run Spoon.
 
 ## Configure
 
-```js
-const macWatcher = hs.spoons.load("MacWatcher");
-macWatcher.cooldown = 30; // seconds before the same event runs its hooks again
-macWatcher.taskTimeout = 30; // seconds before a command, and what it started, is terminated
-macWatcher.stopTimeout = 5; // seconds for all whenStop commands together
+The examples below leave out `source`: add their options to the `hs.spoons.use()` call above rather than calling it twice.
 
-macWatcher
-  .whenResume(["~/bin/on-wake"], 5) // 5 s after wake or unlock
-  .whenSuspend(["~/bin/on-sleep"]) // on sleep or lock
-  .onWifiChange(["~/bin/on-wifi"], 10) // the SSID is added as the last argument
-  .onThemeChange((appearance) => console.log(appearance)) // "light" or "dark"
-  .whenStop(["~/bin/teardown"]) // on stop(), reload and quit
-  .start();
+```js
+hs.spoons.use("MacWatcher", {
+  config: {
+    cooldown: 30, // seconds before the same event runs its hooks again
+    taskTimeout: 30, // seconds before a command, and what it started, is terminated
+    stopTimeout: 5, // seconds for all whenStop commands together
+  },
+  fn: (macWatcher) =>
+    macWatcher
+      .whenResume(["~/bin/on-wake"], 5) // 5 s after wake or unlock
+      .whenSuspend(["~/bin/on-sleep"]) // on sleep or lock
+      .onWifiChange(["~/bin/on-wifi"], 10) // the SSID is added as the last argument
+      .onThemeChange((appearance) => console.log(appearance)) // "light" or "dark"
+      .whenStop(["~/bin/teardown"]), // on stop(), reload and quit
+  start: true,
+});
 ```
 
 A hook is either a function or a command: an array with the executable's full path (a leading `~/` is
@@ -40,7 +63,7 @@ it sleeps or locks.
 
 ### Reload and quit
 
-`hs.spoons.load()` makes Hammerspoon call the Spoon before a reload or quit, so there is nothing to add to your
+Hammerspoon calls the Spoon before a reload or quit, so there is nothing to add to your
 configuration for `whenStop`:
 
 - `whenStop` hooks run on `stop()`, reload and quit, one after another, in the order registered.
