@@ -35,6 +35,9 @@ macWatcher
 A hook is either a function or a command: an array with the executable's full path (a leading `~/` is
 expanded), then its arguments.
 
+A delayed `whenSuspend` hook is cancelled if the Mac wakes or unlocks before it runs, and a delayed `whenResume` hook if
+it sleeps or locks.
+
 ### Reload and quit
 
 `hs.spoons.load()` makes Hammerspoon call the Spoon before a reload or quit, so there is nothing to add to your

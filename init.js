@@ -191,6 +191,18 @@ function schedule(type, { id, cmd, args, delay }, extraArgs, immediate) {
 }
 
 /**
+ * Drops the delayed runs of one type of hook.
+ * @param {HookType} type
+ */
+function cancelPending(type) {
+  for (const [key, timer] of pending) {
+    if (!key.startsWith(`${type}:`)) continue;
+    timer.stop();
+    pending.delete(key);
+  }
+}
+
+/**
  * Runs the hooks of one type, unless they just ran with the same arguments.
  * @param {HookType} type
  * @param {string[]} [args]
@@ -204,10 +216,16 @@ function fire(type, args = [], now = false) {
   if (!now && last?.args === key && time - last.time < MacWatcher.cooldown)
     return false;
   lastRuns.set(type, { args: key, time });
-  if (type === "resume") lastRuns.delete("suspend");
-  if (type === "suspend")
+  // A delayed run must not follow the event that undoes its own.
+  if (type === "resume") {
+    lastRuns.delete("suspend");
+    cancelPending("suspend");
+  }
+  if (type === "suspend") {
+    cancelPending("resume");
     for (const other of /** @type {const} */ (["resume", "wifi", "theme"]))
       lastRuns.delete(other);
+  }
   for (const hook of hooks[type]) schedule(type, hook, args, now);
   return true;
 }
@@ -372,14 +390,14 @@ const MacWatcher = {
   /**
    * Runs a command after the system wakes or unlocks.
    * @param {Command} command
-   * @param {number} [delay] seconds to wait first
+   * @param {number} [delay] seconds to wait first; a sleep or lock meanwhile cancels the run
    */
   whenResume: (command, delay) => register("resume", command, delay),
 
   /**
    * Runs a command when the system sleeps or locks, and on `stop()`.
    * @param {Command} command
-   * @param {number} [delay] seconds to wait first
+   * @param {number} [delay] seconds to wait first; a wake or unlock meanwhile cancels the run
    */
   whenSuspend: (command, delay) => register("suspend", command, delay),
 
