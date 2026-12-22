@@ -629,3 +629,19 @@ test("several events for one lock or unlock are logged once", (t) => {
   assert.equal(count("Suspend"), 1);
   assert.equal(count("Resume"), 1);
 });
+
+test("a resume cancels a delayed suspend hook, and the reverse", async (t) => {
+  const { ctl, spoon, ran } = setup(t);
+  spoon.whenSuspend(["/bin/s"], 10).whenResume(["/bin/r"], 10).start();
+  await ctl.advance(60);
+  assert.deepEqual(ran(), [["/bin/r"]]);
+  sleep(ctl);
+  await ctl.advance(5);
+  wake(ctl);
+  await ctl.advance(5);
+  sleep(ctl);
+  await ctl.advance(9);
+  assert.deepEqual(ran(), [["/bin/r"]]);
+  await ctl.advance(20);
+  assert.deepEqual(ran(), [["/bin/r"], ["/bin/s"]]);
+});
